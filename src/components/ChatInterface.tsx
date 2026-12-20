@@ -34,6 +34,8 @@ import { SuperVideoModal } from './SuperVideoModal';
 import { generateSuperVideo, SuperVideoResponse } from '../lib/superVideoGenerator';
 import { WebsiteBuilderModal } from './WebsiteBuilderModal';
 import { generateWebsiteWithAI, GeneratedWebsiteResponse } from '../lib/websiteBuilderGenerator';
+import { ChatExportModal } from './ChatExportModal';
+import { buildFormattedExport, ExportFormat, triggerFileDownload } from '../lib/exportHelper';
 
 type SavedSession = {
   id: string;
@@ -138,6 +140,8 @@ export default function ChatInterface() {
   const [isWebsiteBuilderModalOpen, setIsWebsiteBuilderModalOpen] = useState<boolean>(false);
   const [websiteBuilderInitialPrompt, setWebsiteBuilderInitialPrompt] = useState<string>('');
   const [isBinHtmlModalOpen, setIsBinHtmlModalOpen] = useState<boolean>(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
+  const [exportModalInitialFormat, setExportModalInitialFormat] = useState<ExportFormat>('md');
   const [isSystemDiagnosticsOpen, setIsSystemDiagnosticsOpen] = useState<boolean>(false);
   const [isClaudeCodeModalOpen, setIsClaudeCodeModalOpen] = useState<boolean>(false);
   const [isThemeModalOpen, setIsThemeModalOpen] = useState<boolean>(false);
@@ -1285,70 +1289,72 @@ export default function ChatInterface() {
     showToast(language === 'FR' ? "Session purgée" : "Session Purged");
   };
 
-  // FULL CHAT DOWNLOAD (EXPORT)
+  // FULL CHAT & CODE SNIPPETS DOWNLOAD (EXPORT)
   const handleExportChat = (format: 'json' | 'md' | 'txt') => {
     if (messages.length === 0) return;
 
-    let blobContent = '';
-    const now = new Date();
-    const dateStr = now.toLocaleDateString() + ' ' + now.toLocaleTimeString();
-    let filename = `archive_chat_milyes_ia_v9_${now.toISOString().slice(0, 10)}_${Date.now()}.${format}`;
-    let mimeType = 'text/plain';
+    if (format === 'json' || format === 'md') {
+      const activeTitle =
+        sessions.find(s => s.id === activeSessionId)?.title ||
+        messages.find(m => m.role === 'user')?.content?.slice(0, 48) ||
+        (language === 'FR' ? 'Session Active' : 'Active Session');
 
-    if (format === 'json') {
-      blobContent = JSON.stringify({
-        system: "MILYES-IA V9 NANS CORE",
-        exportDate: dateStr,
-        mode: currentMode,
+      const result = buildFormattedExport({
+        format,
+        scope: 'active',
+        contentMode: 'full',
         language,
-        license: "NETSECUREPRO SECURITY & LEGAL DIVISION (NSP-LAW-AI-2026-9942-CERT)",
+        activeSessionId,
+        activeSessionTitle: activeTitle,
+        activeMode: currentMode,
+        activeModel: currentModelObj.name,
         customSystemPrompt,
-        messages
-      }, null, 2);
-      mimeType = 'application/json';
-    } else if (format === 'md') {
-      blobContent = `# ARCHIVE DE CONVERSATION MILYES-IA V9 NANS CORE\n\n` +
-        `**Date d'exportation** : ${dateStr}\n` +
-        `**Mode Inférence** : ${currentMode.toUpperCase()}\n` +
-        `**Langue** : ${language}\n` +
-        `**Nombre de messages** : ${messages.length}\n` +
-        `**Certificat Licence** : NETSECUREPRO SECURITY & LEGAL DIVISION (NSP-LAW-AI-2026-9942-CERT)\n\n` +
-        `---\n\n` +
-        messages.map((m, idx) => {
-          const sender = m.role === 'user' ? 'UTILISATEUR / USER' : 'MILYES-IA V9 NANS CORE';
-          const time = m.timestamp ? new Date(m.timestamp).toLocaleTimeString() : dateStr;
-          return `### 💬 [Message #${idx + 1}] ${sender} *(${time})*\n\n${m.content}\n`;
-        }).join('\n---\n\n');
-      mimeType = 'text/markdown';
-    } else {
-      blobContent = `======================================================================\n` +
-        `       ARCHIVE DE CONVERSATION MILYES-IA V9 NANS CORE\n` +
-        `======================================================================\n` +
-        `Date d'exportation  : ${dateStr}\n` +
-        `Mode d'Inférence     : ${currentMode.toUpperCase()}\n` +
-        `Langue sélectionnée  : ${language}\n` +
-        `Total des messages   : ${messages.length}\n` +
-        `Licence Officielle   : NETSECUREPRO SECURITY & LEGAL DIVISION\n` +
-        `N° Homologation      : NSP-LAW-AI-2026-9942-CERT (Conforme RGPD / EU AI Act)\n` +
-        `======================================================================\n\n` +
-        messages.map((m, idx) => {
-          const roleLabel = m.role === 'user' ? 'UTILISATEUR / USER' : 'MILYES-IA V9 NANS CORE';
-          const timeLabel = m.timestamp ? new Date(m.timestamp).toLocaleTimeString() : dateStr;
-          return `[MESSAGE #${idx + 1}] --- ${roleLabel} (${timeLabel})\n` +
-            `----------------------------------------------------------------------\n` +
-            `${m.content}\n`;
-        }).join('\n======================================================================\n\n');
-      mimeType = 'text/plain';
+        messages,
+        sessions,
+        includeTimestamps: true,
+        includeMetadata: true,
+        includeSystemPayloads: false,
+        includeGeneratedAssets: true,
+        prettyPrintJson: true,
+      });
+
+      triggerFileDownload(result.content, result.filename, result.mimeType);
+      showToast(
+        language === 'FR'
+          ? `Export ${format.toUpperCase()} enregistré (${result.snippetCount} extrait${result.snippetCount > 1 ? 's' : ''} de code)`
+          : `Exported ${format.toUpperCase()} (${result.snippetCount} code snippet${result.snippetCount === 1 ? '' : 's'})`
+      );
+      return;
     }
 
-    const blob = new Blob([blobContent], { type: `${mimeType};charset=utf-8` });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast(language === 'FR' ? `Archive enregistrée (${format.toUpperCase()})` : `Chat archived (${format.toUpperCase()})`);
+    const now = new Date();
+    const dateStr = now.toLocaleDateString() + ' ' + now.toLocaleTimeString();
+    const filename = `archive_chat_milyes_ia_v9_${now.toISOString().slice(0, 10)}_${Date.now()}.txt`;
+    const blobContent = `======================================================================\n` +
+      `       ARCHIVE DE CONVERSATION MILYES-IA V9 NANS CORE\n` +
+      `======================================================================\n` +
+      `Date d'exportation  : ${dateStr}\n` +
+      `Mode d'Inférence     : ${currentMode.toUpperCase()}\n` +
+      `Langue sélectionnée  : ${language}\n` +
+      `Total des messages   : ${messages.length}\n` +
+      `Licence Officielle   : NETSECUREPRO SECURITY & LEGAL DIVISION\n` +
+      `N° Homologation      : NSP-LAW-AI-2026-9942-CERT (Conforme RGPD / EU AI Act)\n` +
+      `======================================================================\n\n` +
+      messages.map((m, idx) => {
+        const roleLabel = m.role === 'user' ? 'UTILISATEUR / USER' : 'MILYES-IA V9 NANS CORE';
+        const timeLabel = m.timestamp ? new Date(m.timestamp).toLocaleTimeString() : dateStr;
+        return `[MESSAGE #${idx + 1}] --- ${roleLabel} (${timeLabel})\n` +
+          `----------------------------------------------------------------------\n` +
+          `${m.content}\n`;
+      }).join('\n======================================================================\n\n');
+
+    triggerFileDownload(blobContent, filename, 'text/plain');
+    showToast(language === 'FR' ? 'Archive enregistrée (TXT)' : 'Chat archived (TXT)');
+  };
+
+  const openExportStudio = (initialFmt: ExportFormat = 'md') => {
+    setExportModalInitialFormat(initialFmt);
+    setIsExportModalOpen(true);
   };
 
   const handleSelectQuickPrompt = (promptText: string) => {
@@ -1669,26 +1675,41 @@ export default function ChatInterface() {
             <span>UPLOAD BIN_HTML_LANCER</span>
           </button>
 
+          {(messages.length > 0 || sessions.length > 0) && (
+            <button
+              onClick={() => openExportStudio('md')}
+              className="w-full py-2 px-3 rounded-xl bg-white/5 hover:bg-orange-500/20 border border-orange-500/30 hover:border-orange-400 text-orange-200 hover:text-white font-mono text-[11px] font-bold flex items-center justify-center gap-2 transition-all cursor-pointer"
+              title={
+                language === 'FR'
+                  ? 'Ouvrir le studio d\'export JSON / Markdown & extraits de code'
+                  : 'Open JSON / Markdown & code snippets export studio'
+              }
+            >
+              <Code2 className="w-3.5 h-3.5 text-amber-300" />
+              <span>{language === 'FR' ? 'Exporter JSON / MD & Code' : 'Export JSON / MD & Code'}</span>
+            </button>
+          )}
+
           {messages.length > 0 && (
             <div className="grid grid-cols-3 gap-1.5 text-[11px] pt-1">
               <button
                 onClick={() => handleExportChat('json')}
-                className="px-2 py-1.5 rounded-lg bg-orange-500/20 hover:bg-orange-500/35 border border-orange-500/40 text-orange-200 font-bold text-center transition-all"
-                title={language === 'FR' ? "Télécharger au format JSON" : "Download as JSON file"}
+                className="px-2 py-1.5 rounded-lg bg-orange-500/20 hover:bg-orange-500/35 border border-orange-500/40 text-orange-200 font-bold text-center transition-all cursor-pointer"
+                title={language === 'FR' ? "Télécharger au format JSON structuré (avec extraits de code)" : "Download formatted JSON with extracted code snippets"}
               >
                 JSON
               </button>
               <button
                 onClick={() => handleExportChat('txt')}
-                className="px-2 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-white/80 font-bold text-center transition-all"
+                className="px-2 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-white/80 font-bold text-center transition-all cursor-pointer"
                 title={language === 'FR' ? "Télécharger au format Texte (.txt)" : "Download as Text (.txt)"}
               >
                 TXT
               </button>
               <button
                 onClick={() => handleExportChat('md')}
-                className="px-2 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-white/80 font-bold text-center transition-all"
-                title={language === 'FR' ? "Télécharger au format Markdown (.md)" : "Download as Markdown (.md)"}
+                className="px-2 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-white/80 font-bold text-center transition-all cursor-pointer"
+                title={language === 'FR' ? "Télécharger au format Markdown structuré (avec extraits de code)" : "Download formatted Markdown with extracted code snippets"}
               >
                 MD
               </button>
@@ -2058,34 +2079,52 @@ export default function ChatInterface() {
             </button>
 
             {/* Export Conversation Bar */}
-            {messages.length > 0 && (
+            {(messages.length > 0 || sessions.length > 0) && (
               <div className="flex items-center gap-1 bg-orange-500/10 rounded-xl border border-orange-500/30 p-1 font-mono text-xs shadow-md">
-                <div className="hidden md:flex items-center gap-1 px-2 text-orange-300 font-bold text-[11px]">
+                <button
+                  onClick={() => openExportStudio('md')}
+                  className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-orange-500/25 text-orange-300 hover:text-white font-bold text-[11px] transition-all cursor-pointer"
+                  title={
+                    language === 'FR'
+                      ? "Ouvrir le studio d'export (options, aperçu, extraits de code)"
+                      : 'Open Export Studio (options, preview, extracted code snippets)'
+                  }
+                >
                   <Download className="w-3.5 h-3.5 text-orange-400" />
-                  <span>{language === 'FR' ? 'Exporter :' : 'Export:'}</span>
-                </div>
-                <button
-                  onClick={() => handleExportChat('md')}
-                  className="px-2.5 py-1 rounded-lg bg-orange-500/25 hover:bg-orange-500/40 text-orange-200 hover:text-white border border-orange-500/40 flex items-center gap-1 transition-all font-bold text-[11px]"
-                  title={language === 'FR' ? "Exporter la conversation en Markdown (.md)" : "Export conversation as Markdown (.md)"}
-                >
-                  <Download className="w-3 h-3 text-orange-400 md:hidden" />
-                  <span>.MD</span>
+                  <span className="hidden md:inline">{language === 'FR' ? 'Exporter' : 'Export'}</span>
                 </button>
-                <button
-                  onClick={() => handleExportChat('txt')}
-                  className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-white/80 hover:text-white border border-white/10 flex items-center gap-1 transition-all text-[11px]"
-                  title={language === 'FR' ? "Exporter la conversation en Texte brut (.txt)" : "Export conversation as Plain Text (.txt)"}
-                >
-                  <span>.TXT</span>
-                </button>
-                <button
-                  onClick={() => handleExportChat('json')}
-                  className="hidden sm:block px-2 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-white/60 hover:text-white border border-white/10 transition-all text-[11px]"
-                  title={language === 'FR' ? "Exporter la conversation en JSON (.json)" : "Export conversation as JSON (.json)"}
-                >
-                  <span>.JSON</span>
-                </button>
+                {messages.length > 0 && (
+                  <>
+                    <button
+                      onClick={() => handleExportChat('md')}
+                      className="px-2.5 py-1 rounded-lg bg-orange-500/25 hover:bg-orange-500/40 text-orange-200 hover:text-white border border-orange-500/40 flex items-center gap-1 transition-all font-bold text-[11px] cursor-pointer"
+                      title={language === 'FR' ? "Export rapide Markdown + extraits de code (.md)" : "Quick export Markdown + code snippets (.md)"}
+                    >
+                      <span>.MD</span>
+                    </button>
+                    <button
+                      onClick={() => handleExportChat('json')}
+                      className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-white/80 hover:text-white border border-white/10 transition-all font-bold text-[11px] cursor-pointer"
+                      title={language === 'FR' ? "Export rapide JSON structuré + extraits de code (.json)" : "Quick export formatted JSON + code snippets (.json)"}
+                    >
+                      <span>.JSON</span>
+                    </button>
+                    <button
+                      onClick={() => handleExportChat('txt')}
+                      className="hidden sm:block px-2 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-white/60 hover:text-white border border-white/10 transition-all text-[11px] cursor-pointer"
+                      title={language === 'FR' ? "Exporter la conversation en Texte brut (.txt)" : "Export conversation as Plain Text (.txt)"}
+                    >
+                      <span>.TXT</span>
+                    </button>
+                    <button
+                      onClick={() => openExportStudio('json')}
+                      className="p-1 rounded-lg bg-white/5 hover:bg-orange-500/25 text-white/70 hover:text-amber-200 border border-white/10 transition-all cursor-pointer"
+                      title={language === 'FR' ? "Configurer l'export & parcourir les extraits de code" : 'Configure export & browse code snippets'}
+                    >
+                      <Sliders className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
               </div>
             )}
 
@@ -3613,6 +3652,21 @@ z-core-claude.code --prompt "Refactoriser le composant avec typage strict" \\
         currentTokPerSec={isLoading ? 48.5 : 78}
         latencyMs={lastLatency ?? 38}
         isStreaming={isLoading}
+      />
+
+      {/* CONVERSATION & CODE SNIPPETS EXPORT STUDIO MODAL (JSON / MARKDOWN) */}
+      <ChatExportModal
+        isOpen={isExportModalOpen}
+        onClose={() => setIsExportModalOpen(false)}
+        initialFormat={exportModalInitialFormat}
+        language={language}
+        activeSessionId={activeSessionId}
+        activeMode={currentMode}
+        activeModel={currentModelObj.name}
+        customSystemPrompt={customSystemPrompt}
+        messages={messages}
+        sessions={sessions}
+        showToast={showToast}
       />
     </div>
   );
