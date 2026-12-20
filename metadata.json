@@ -1,0 +1,6 @@
+{
+  "name": "Inter MILYES-IA V9 NANS",
+  "description": "High-performance AI Neural Autonomous Network System (V9 NANS) with Ollama Local Module, Inter Z-Puce API, Inter Z-Core Claude.Code bridge, and certified NETSECUREPRO IA JURIDIQUE license.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
